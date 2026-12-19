@@ -1,0 +1,33 @@
+:root,
+[data-theme='dark'],
+[data-theme='light'] {
+  color-scheme: dark;
+  --bg-canvas: #050505;
+  --bg-surface: #0e0e10;
+  --bg-elevated: #18181b;
+  --bg-subtle: #242428;
+  --border-hairline: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --grid-line: rgba(255, 255, 255, 0.025);
+
+  --text-primary: #ffffff;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  /* Monochrome Pure Black & Snow White accent system */
+  --accent-aurora: #ffffff;
+  --accent-glacial: #e4e4e7;
+  --accent-solar: #d4d4d8;
+  --accent-coral: #f4f4f5;
+  --accent-indigo: #a1a1aa;
+  --on-accent: #050505;
+
+  --chart-axis: #a1a1aa;
+  --chart-split: rgba(255, 255, 255, 0.09);
+  --chart-tooltip-bg: rgba(14, 14, 16, 0.96);
+  --chart-tooltip-border: rgba(255, 255, 255, 0.22);
+  --chart-bg: transparent;
+
+  --shadow-panel: 0 10px 32px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.72);
+}

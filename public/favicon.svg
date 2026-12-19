@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" fill="none">
+  <defs>
+    <linearGradient id="saveefiyChrome" x1="18" y1="18" x2="122" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#D4D4D8"/>
+      <stop offset="100%" stop-color="#71717A"/>
+    </linearGradient>
+  </defs>
+  <rect width="140" height="140" rx="28" fill="#050505"/>
+  <path d="M48 14H92L126 48V92L92 126H48L14 92V48L48 14Z" fill="#0B0B0D" stroke="url(#saveefiyChrome)" stroke-width="6"/>
+  <rect x="66.5" y="29" width="7" height="10" rx="3.5" fill="#FFFFFF" fill-opacity="0.9"/>
+  <rect x="66.5" y="101" width="7" height="10" rx="3.5" fill="#D4D4D8" fill-opacity="0.85"/>
+  <path d="M95 40H58C45 40 38 47.5 38 57.5C38 66.5 44 72.5 57 74.5L67 76V62.5L59.5 61.3C54.5 60.5 52.5 58.6 52.5 56.2C52.5 53.5 55 52 59.8 52H95V40Z" fill="#FFFFFF"/>
+  <path d="M45 100H82C95 100 102 92.5 102 82.5C102 73.5 96 67.5 83 65.5L73 64V77.5L80.5 78.7C85.5 79.5 87.5 81.4 87.5 83.8C87.5 86.5 85 88 80.2 88H45V100Z" fill="url(#saveefiyChrome)"/>
+  <path d="M104 28L106.5 34.5L113 37L106.5 39.5L104 46L101.5 39.5L95 37L101.5 34.5L104 28Z" fill="#FFFFFF"/>
+</svg>
