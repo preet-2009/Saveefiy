@@ -9,7 +9,6 @@ import {
   Plus,
   Trash2,
   ArrowRight,
-  Sparkles,
   ShieldCheck,
   Users,
   Mic,
@@ -86,13 +85,6 @@ function ReceiptCardBody({
   const [category, setCategory] = useState<ExpenseCategory>(receipt.category);
   const [recurring, setRecurring] = useState(receipt.recurring);
 
-  const engineLabel =
-    receipt.engine === 'gemini_vision'
-      ? 'Gemini Vision'
-      : receipt.engine === 'openai_vision'
-        ? 'OpenAI Vision'
-        : 'Offline OCR';
-
   const parsedAmount = Number.parseFloat(amount) || 0;
   const resolved = receipt.status !== 'pending';
 
@@ -110,7 +102,7 @@ function ReceiptCardBody({
           <div className="flex items-center flex-wrap gap-1.5">
             <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#050505] font-bold">
               <ScanLine className="w-3 h-3" />
-              {engineLabel}
+              Offline OCR
             </span>
             {resolved && (
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.1] border border-white/20 text-white">
@@ -870,15 +862,6 @@ export function ChatMessageCard({ message }: Props) {
         </p>
 
         {message.card && <CardRenderer messageId={message.id} card={message.card} />}
-
-        {message.aiSupplement && (
-          <div className="mt-3 rounded-xl bg-white/[0.04] border border-white/15 p-3">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-white font-semibold mb-1 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> Optional AI Coach Note
-            </p>
-            <p className="text-xs text-zinc-200 leading-relaxed">{message.aiSupplement}</p>
-          </div>
-        )}
 
         {message.suggestions && message.suggestions.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mt-3">

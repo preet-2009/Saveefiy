@@ -4,7 +4,6 @@ import {
   Bell,
   Clock,
   RotateCcw,
-  Sparkles,
   ReceiptText,
   ShieldCheck,
   Target,
@@ -21,10 +20,8 @@ import { SnowInputDecor } from '../ui/SnowInputDecor';
 import { ChatMessageCard } from './ChatMessageCard';
 import { DotMorph } from '../../lib/dotMorph';
 import {
-  hasCloudVoiceKey,
   isWebSpeechSupported,
   startBrowserVoiceRecognition,
-  transcribeAudioWithCloudApi,
   type VoiceRecognitionSession,
 } from '../../lib/voiceEngine';
 import { scanReceiptImage } from '../../lib/receiptScanner';
@@ -32,9 +29,7 @@ import { scanReceiptImage } from '../../lib/receiptScanner';
 export function ChatWorkspace() {
   const messages = usePocketStore((s) => s.messages);
   const currency = usePocketStore((s) => s.currency);
-  const aiLoading = usePocketStore((s) => s.aiLoading);
   const reminderBannerDue = usePocketStore((s) => s.reminderBannerDue);
-  const apiKeys = usePocketStore((s) => s.apiKeys);
   const customRules = usePocketStore((s) => s.customRules);
   const sendChatMessage = usePocketStore((s) => s.sendChatMessage);
   const appendReceiptScanMessage = usePocketStore((s) => s.appendReceiptScanMessage);
@@ -45,7 +40,6 @@ export function ChatWorkspace() {
 
   const [input, setInput] = useState('');
   const [isRecording, setIsRecording] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
   const [scanLabel, setScanLabel] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -54,8 +48,6 @@ export function ChatWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevLenRef = useRef(messages.length);
   const speechSessionRef = useRef<VoiceRecognitionSession | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaChunksRef = useRef<Blob[]>([]);
 
   const meta = CURRENCIES[currency];
   const isEmpty = messages.length === 0;
@@ -123,9 +115,6 @@ export function ChatWorkspace() {
   useEffect(() => {
     return () => {
       speechSessionRef.current?.stop();
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
     };
   }, []);
 
@@ -171,66 +160,18 @@ export function ChatWorkspace() {
     }
   };
 
-  const toggleVoice = async () => {
-    // Stop active recording
+  const toggleVoice = () => {
     if (isRecording) {
       speechSessionRef.current?.stop();
       speechSessionRef.current = null;
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
       setIsRecording(false);
       return;
     }
 
-    // 1. Optional Groq / OpenAI Whisper audio capture
-    if (hasCloudVoiceKey(apiKeys) && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaChunksRef.current = [];
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) mediaChunksRef.current.push(ev.data);
-        };
-
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(mediaChunksRef.current, { type: 'audio/webm' });
-          if (blob.size < 200) return;
-          setIsTranscribing(true);
-          try {
-            const res = await transcribeAudioWithCloudApi(blob, apiKeys);
-            setInput(res.text);
-            const sendBtn = document.getElementById('saveefiySendBtn');
-            await dispatchPrompt(res.text, sendBtn, 'voice');
-            setInput('');
-          } catch (err) {
-            pushToast(
-              'Voice transcription failed',
-              err instanceof Error ? err.message : 'Try speaking again.',
-              'warning',
-            );
-          } finally {
-            setIsTranscribing(false);
-          }
-        };
-
-        recorder.start();
-        setIsRecording(true);
-        return;
-      } catch {
-        pushToast('Microphone unavailable', 'Allow mic permission or type your expense.', 'warning');
-        return;
-      }
-    }
-
-    // 2. Built-in browser Web Speech API (zero API key!)
     if (!isWebSpeechSupported()) {
       pushToast(
         'Voice input unsupported in this browser',
-        'Use Chrome/Edge/Safari, or add a free Groq Whisper key in Settings.',
+        'Try Chrome, Edge, or Safari to use microphone logging.',
         'warning',
       );
       return;
@@ -264,12 +205,12 @@ export function ChatWorkspace() {
     }
     setScanLabel('Preparing receipt scan…');
     try {
-      const receipt = await scanReceiptImage(file, apiKeys, customRules, (lbl) => setScanLabel(lbl));
+      const receipt = await scanReceiptImage(file, customRules, (lbl) => setScanLabel(lbl));
       appendReceiptScanMessage(receipt);
     } catch (err) {
       pushToast(
         'Receipt scan failed',
-        err instanceof Error ? err.message : 'Try a clearer screenshot or add a Gemini key in Settings.',
+        err instanceof Error ? err.message : 'Try uploading a clearer receipt screenshot.',
         'warning',
       );
     } finally {
@@ -414,18 +355,6 @@ export function ChatWorkspace() {
             {messages.map((msg) => (
               <ChatMessageCard key={msg.id} message={msg} />
             ))}
-
-            {aiLoading && (
-              <div className="flex items-start gap-3">
-                <span className="saveefiy-bot-avatar w-[34px] h-[34px] rounded-[10px] bg-[#0b0b0d] border border-white/25 flex items-center justify-center shrink-0">
-                  <SaveefiyCrest size={20} variant="avatar" />
-                </span>
-                <div className="rounded-2xl bg-[#0e0e10] border border-white/12 px-4 py-3 text-xs text-zinc-300 font-mono inline-flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-white animate-pulse" />
-                  Thinking with connected AI Coach…
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -434,7 +363,7 @@ export function ChatWorkspace() {
       <div className="px-4 sm:px-5 pt-2 pb-4 bg-gradient-to-t from-[#050505] via-[#050505]/92 to-transparent relative z-10">
         <div className="max-w-[780px] mx-auto space-y-2">
           {/* Active Voice / Receipt Status Pill */}
-          {(isRecording || isTranscribing || scanLabel) && (
+          {(isRecording || scanLabel) && (
             <div className="flex justify-center">
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#18181b] border border-white/25 text-xs font-mono text-white shadow-panel">
                 {isRecording ? (
@@ -445,7 +374,7 @@ export function ChatWorkspace() {
                 ) : (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {isTranscribing ? 'Transcribing audio…' : scanLabel}
+                    {scanLabel}
                   </>
                 )}
               </span>
@@ -483,11 +412,10 @@ export function ChatWorkspace() {
             {/* Voice Expense Logging Button */}
             <button
               type="button"
-              onClick={() => void toggleVoice()}
-              disabled={isTranscribing}
+              onClick={toggleVoice}
               title={isRecording ? 'Stop voice recording' : 'Speak an expense'}
               aria-label={isRecording ? 'Stop voice recording' : 'Voice expense input'}
-              className={`p-2 rounded-full transition shrink-0 disabled:opacity-40 ${
+              className={`p-2 rounded-full transition shrink-0 ${
                 isRecording
                   ? 'bg-white text-[#050505] shadow-[0_0_16px_rgba(255,255,255,0.55)] animate-pulse'
                   : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'

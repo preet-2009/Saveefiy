@@ -1,8 +1,4 @@
-import type {
-  CustomCategoryRule,
-  MultimodalApiKeys,
-  ReceiptScanData,
-} from '../types/finance';
+import type { CustomCategoryRule, ReceiptScanData } from '../types/finance';
 import { categorizeExpense, detectRecurringFrequency } from './categories';
 import { toLocalDateStr } from './dateUtils';
 
@@ -35,7 +31,6 @@ function normalizeExtractedDate(text: string): string {
 function parseReceiptAmount(text: string): number {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-  // 1. Prefer lines with explicit Total / Paid / Amount labels
   const priorityPatterns = [
     /(?:grand\s*total|net\s*total|amount\s*paid|total\s*amount|paid\s*to|you\s*paid|total|amount|debited)\D{0,12}[₹$€£]?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)/i,
     /[₹$€£]\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)/,
@@ -58,7 +53,6 @@ function parseReceiptAmount(text: string): number {
     }
   }
 
-  // 2. Fallback: pick largest reasonable decimal or standalone currency-like number
   const candidates: number[] = [];
   for (const line of lines) {
     if (/utr|ref|txn|order|invoice|gst|phone|\b20\d{2}\b|\d{10,}/i.test(line)) continue;
@@ -77,13 +71,11 @@ function parseReceiptMerchant(text: string): string {
     .map((l) => l.replace(/[^a-zA-Z0-9\s&'.-]/g, ' ').replace(/\s+/g, ' ').trim())
     .filter((l) => l.length >= 3);
 
-  // UPI screenshots often have "Paid to <Merchant>"
   for (const line of lines) {
     const paidTo = line.match(/^(?:paid\s+to|to|merchant)\s+(.+)$/i);
     if (paidTo?.[1]) return paidTo[1].trim().slice(0, 40);
   }
 
-  // Otherwise pick the first clean non-noise line near the top
   for (const line of lines.slice(0, 8)) {
     if (NOISE_WORDS.test(line)) continue;
     if (/^\d[\d\s./-]*$/.test(line)) continue;
@@ -115,134 +107,12 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-function parseJsonReceipt(raw: string): { merchant?: string; amount?: number; date?: string; recurring?: boolean } {
-  const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error('Vision model returned non-JSON output.');
-  return JSON.parse(match[0]) as { merchant?: string; amount?: number; date?: string; recurring?: boolean };
-}
-
-async function scanWithGeminiVision(
-  base64: string,
-  mimeType: string,
-  apiKey: string,
-): Promise<{ merchant?: string; amount?: number; date?: string; recurring?: boolean; rawText: string }> {
-  const prompt =
-    'Extract receipt or UPI payment screenshot details and reply ONLY with strict JSON: {"merchant":"short store/recipient name","amount":number,"date":"YYYY-MM-DD or empty","recurring":boolean}.';
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64 } },
-          ],
-        },
-      ],
-      generationConfig: { temperature: 0.1 },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini Vision returned HTTP ${res.status}.`);
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-  return { ...parseJsonReceipt(rawText), rawText };
-}
-
-async function scanWithOpenAiVision(
-  dataUrl: string,
-  apiKey: string,
-): Promise<{ merchant?: string; amount?: number; date?: string; recurring?: boolean; rawText: string }> {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: 'Extract receipt or UPI payment screenshot details and reply ONLY with strict JSON: {"merchant":"short store/recipient name","amount":number,"date":"YYYY-MM-DD or empty","recurring":boolean}.',
-            },
-            { type: 'image_url', image_url: { url: dataUrl } },
-          ],
-        },
-      ],
-      temperature: 0.1,
-      max_tokens: 180,
-    }),
-  });
-  if (!res.ok) throw new Error(`OpenAI Vision returned HTTP ${res.status}.`);
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const rawText = json.choices?.[0]?.message?.content ?? '';
-  return { ...parseJsonReceipt(rawText), rawText };
-}
-
 export async function scanReceiptImage(
   file: File,
-  keys: MultimodalApiKeys,
   customRules: CustomCategoryRule[],
   onProgress?: (label: string) => void,
 ): Promise<ReceiptScanData> {
   const dataUrl = await fileToDataUrl(file);
-  const commaIdx = dataUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
-  const mimeType = file.type || 'image/jpeg';
-
-  // 1. Optional Gemini Vision (super accurate on stylized UPI screenshots!)
-  if (keys.geminiApiKey.trim()) {
-    onProgress?.('Scanning with Gemini Vision…');
-    const v = await scanWithGeminiVision(base64, mimeType, keys.geminiApiKey.trim());
-    const merchant = (v.merchant ?? 'Scanned Receipt').trim() || 'Scanned Receipt';
-    const amount = Number.isFinite(v.amount) && (v.amount ?? 0) > 0 ? Math.round((v.amount ?? 0) * 100) / 100 : 0;
-    const date = v.date && /^\d{4}-\d{2}-\d{2}$/.test(v.date) ? v.date : toLocalDateStr();
-    return {
-      id: `rcpt-${Date.now()}`,
-      merchant,
-      amount,
-      date,
-      category: categorizeExpense(merchant, customRules).category,
-      recurring: Boolean(v.recurring),
-      rawText: v.rawText,
-      thumbnailDataUrl: dataUrl,
-      engine: 'gemini_vision',
-      status: 'pending',
-    };
-  }
-
-  // 2. Optional OpenAI Vision
-  if (keys.openaiApiKey.trim()) {
-    onProgress?.('Scanning with OpenAI Vision…');
-    const v = await scanWithOpenAiVision(dataUrl, keys.openaiApiKey.trim());
-    const merchant = (v.merchant ?? 'Scanned Receipt').trim() || 'Scanned Receipt';
-    const amount = Number.isFinite(v.amount) && (v.amount ?? 0) > 0 ? Math.round((v.amount ?? 0) * 100) / 100 : 0;
-    const date = v.date && /^\d{4}-\d{2}-\d{2}$/.test(v.date) ? v.date : toLocalDateStr();
-    return {
-      id: `rcpt-${Date.now()}`,
-      merchant,
-      amount,
-      date,
-      category: categorizeExpense(merchant, customRules).category,
-      recurring: Boolean(v.recurring),
-      rawText: v.rawText,
-      thumbnailDataUrl: dataUrl,
-      engine: 'openai_vision',
-      status: 'pending',
-    };
-  }
-
-  // 3. Built-in client-side Tesseract.js OCR (zero API key!)
   onProgress?.('Loading offline OCR engine…');
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, {

@@ -1,13 +1,11 @@
 import { create } from 'zustand';
 import type {
   ActiveView,
-  AiCoachConfig,
   ChatMessage,
   CurrencyCode,
   CustomCategoryRule,
   Expense,
   ExpenseCategory,
-  MultimodalApiKeys,
   PersistedPocketData,
   ReceiptScanData,
   RecurringFrequency,
@@ -22,7 +20,6 @@ import { CURRENCIES, formatMoney } from '../lib/currency';
 import { normalizeMerchantKey } from '../lib/categories';
 import { buildWeeklyCheckIn, isWeeklyCheckInDue, sendBrowserNotification } from '../lib/reminders';
 import { processChatMessage } from '../lib/chatEngine';
-import { askOptionalAiCoach } from '../lib/aiCoachAdapter';
 import { getWeekStart, toLocalDateStr } from '../lib/dateUtils';
 
 const STORAGE_KEY = 'saveefiy_state_v1';
@@ -67,7 +64,6 @@ function loadPersistedState(): PersistedPocketData | null {
         typeof parsed.resistedCount === 'number' && parsed.resistedCount >= 0
           ? parsed.resistedCount
           : 0,
-      aiCoachMeta: parsed.aiCoachMeta ?? { enabled: false, endpoint: '', model: 'gpt-4o-mini' },
     };
   } catch {
     return null;
@@ -87,7 +83,6 @@ function saveState(state: {
   messages: ChatMessage[];
   resistedSavings: number;
   resistedCount: number;
-  aiCoach: AiCoachConfig;
 }) {
   try {
     const payload: PersistedPocketData = {
@@ -104,12 +99,6 @@ function saveState(state: {
       messages: state.messages.slice(-80),
       resistedSavings: state.resistedSavings,
       resistedCount: state.resistedCount,
-      aiCoachMeta: {
-        enabled: state.aiCoach.enabled,
-        endpoint: state.aiCoach.endpoint,
-        model: state.aiCoach.model,
-        // Intentionally omit apiKey so secrets are never persisted
-      },
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -143,9 +132,6 @@ interface PocketStoreState {
   messages: ChatMessage[];
   resistedSavings: number;
   resistedCount: number;
-  aiCoach: AiCoachConfig;
-  apiKeys: MultimodalApiKeys;
-  aiLoading: boolean;
   toasts: ToastItem[];
   reminderBannerDue: boolean;
 
@@ -155,8 +141,6 @@ interface PocketStoreState {
   setCurrency: (currency: CurrencyCode, adjustDefaults?: boolean) => void;
   setWeeklyBudget: (amount: number) => void;
   setSmallExpenseThreshold: (amount: number) => void;
-  setAiCoach: (patch: Partial<AiCoachConfig>) => void;
-  setApiKeys: (patch: Partial<MultimodalApiKeys>) => void;
 
   sendChatMessage: (text: string, source?: 'chat' | 'voice') => Promise<void>;
   clearChat: () => void;
@@ -215,18 +199,6 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
     messages: persisted?.messages ?? defaultSeed?.messages ?? [],
     resistedSavings: persisted?.resistedSavings ?? 0,
     resistedCount: persisted?.resistedCount ?? 0,
-    aiCoach: {
-      enabled: persisted?.aiCoachMeta.enabled ?? false,
-      endpoint: persisted?.aiCoachMeta.endpoint ?? '',
-      model: persisted?.aiCoachMeta.model ?? 'gpt-4o-mini',
-      apiKey: '',
-    },
-    apiKeys: {
-      groqApiKey: '',
-      geminiApiKey: '',
-      openaiApiKey: '',
-    },
-    aiLoading: false,
     toasts: [],
     reminderBannerDue: false,
 
@@ -261,16 +233,6 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
       if (!Number.isFinite(amount) || amount <= 0) return;
       set({ smallExpenseThreshold: Math.round(amount * 100) / 100 });
       persist();
-    },
-
-    setAiCoach: (patch) => {
-      set((s) => ({ aiCoach: { ...s.aiCoach, ...patch } }));
-      persist();
-    },
-
-    setApiKeys: (patch) => {
-      // Strictly runtime memory only — never written to localStorage
-      set((s) => ({ apiKeys: { ...s.apiKeys, ...patch } }));
     },
 
     sendChatMessage: async (text, source = 'chat') => {
@@ -403,37 +365,6 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
         messages: [...stateBefore.messages, userMsg, botMsg],
       });
       persist();
-
-      // Optional AI Coach supplement (strictly opt-in)
-      const aiCfg = get().aiCoach;
-      if (aiCfg.enabled && aiCfg.endpoint.trim()) {
-        set({ aiLoading: true });
-        try {
-          const supplement = await askOptionalAiCoach({
-            config: aiCfg,
-            question: trimmed,
-            expenses: get().expenses,
-            goals: get().goals,
-            currency: get().currency,
-            weeklyBudget: get().weeklyBudget,
-            smallThreshold: get().smallExpenseThreshold,
-          });
-          set((s) => ({
-            messages: s.messages.map((m) =>
-              m.id === botMsgId ? { ...m, aiSupplement: supplement } : m,
-            ),
-          }));
-          persist();
-        } catch (err) {
-          get().pushToast(
-            'Optional AI Coach unavailable',
-            err instanceof Error ? err.message : 'Offline engine handled your message.',
-            'warning',
-          );
-        } finally {
-          set({ aiLoading: false });
-        }
-      }
     },
 
     clearChat: () => {
@@ -443,16 +374,10 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
 
     appendReceiptScanMessage: (receipt) => {
       const now = new Date();
-      const label =
-        receipt.engine === 'gemini_vision'
-          ? 'Gemini Vision'
-          : receipt.engine === 'openai_vision'
-            ? 'OpenAI Vision'
-            : 'Offline OCR';
       const userMsg: ChatMessage = {
         id: `user-rcpt-${now.getTime()}`,
         role: 'user',
-        text: `📎 Scanned receipt image (${label})`,
+        text: '📎 Scanned receipt image (Offline OCR)',
         timestamp: now.toISOString(),
       };
       const botMsg: ChatMessage = {
@@ -460,8 +385,8 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
         role: 'bot',
         text:
           receipt.amount > 0
-            ? `Scanned **${receipt.merchant}** (${formatMoney(receipt.amount, get().currency)}) via **${label}**. Verify the details below and log it (or skip & save it!).`
-            : `Read your receipt via **${label}**, though I couldn't spot a clear total. Enter the amount below and confirm.`,
+            ? `Scanned **${receipt.merchant}** (${formatMoney(receipt.amount, get().currency)}) via **Offline OCR**. Verify the details below and log it (or skip & save it!).`
+            : 'Read your receipt via **Offline OCR**, though I couldn\'t spot a clear total. Enter the amount below and confirm.',
         timestamp: new Date(now.getTime() + 10).toISOString(),
         card: { type: 'receipt_scanned', receipt },
       };

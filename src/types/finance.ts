@@ -94,21 +94,6 @@ export interface CustomCategoryRule {
   category: ExpenseCategory;
 }
 
-export interface AiCoachConfig {
-  enabled: boolean;
-  endpoint: string;
-  model: string;
-  apiKey: string; // Runtime memory only — NEVER persisted to localStorage
-}
-
-/** Optional cloud keys for enhanced Voice (Whisper) and Receipt Vision (Gemini/OpenAI).
- *  Strictly kept in runtime memory — NEVER persisted to localStorage or committed. */
-export interface MultimodalApiKeys {
-  groqApiKey: string;
-  geminiApiKey: string;
-  openaiApiKey: string;
-}
-
 export interface RecurringLeak {
   key: string;
   label: string;
@@ -175,7 +160,7 @@ export interface ReceiptScanData {
   recurring: boolean;
   rawText: string;
   thumbnailDataUrl?: string;
-  engine: 'tesseract_ocr' | 'gemini_vision' | 'openai_vision';
+  engine: 'tesseract_ocr';
   status: 'pending' | 'logged' | 'skipped';
 }
 
@@ -198,7 +183,6 @@ export interface ChatMessage {
   timestamp: string; // ISO string
   card?: ChatCard;
   suggestions?: string[];
-  aiSupplement?: string;
 }
 
 export interface ToastItem {
@@ -222,9 +206,4 @@ export interface PersistedPocketData {
   messages: ChatMessage[];
   resistedSavings: number;
   resistedCount: number;
-  aiCoachMeta: {
-    enabled: boolean;
-    endpoint: string;
-    model: string;
-  };
 }

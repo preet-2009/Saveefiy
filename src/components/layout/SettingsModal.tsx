@@ -1,4 +1,4 @@
-import { X, RotateCcw, Trash2, Sparkles } from 'lucide-react';
+import { X, RotateCcw, Trash2 } from 'lucide-react';
 import { usePocketStore } from '../../store/usePocketStore';
 import { CURRENCY_LIST, CURRENCIES } from '../../lib/currency';
 import type { CurrencyCode } from '../../types/finance';
@@ -12,10 +12,6 @@ export function SettingsModal() {
   const setWeeklyBudget = usePocketStore((s) => s.setWeeklyBudget);
   const smallThreshold = usePocketStore((s) => s.smallExpenseThreshold);
   const setSmallThreshold = usePocketStore((s) => s.setSmallExpenseThreshold);
-  const aiCoach = usePocketStore((s) => s.aiCoach);
-  const setAiCoach = usePocketStore((s) => s.setAiCoach);
-  const apiKeys = usePocketStore((s) => s.apiKeys);
-  const setApiKeys = usePocketStore((s) => s.setApiKeys);
   const loadSampleData = usePocketStore((s) => s.loadSampleData);
   const clearAllData = usePocketStore((s) => s.clearAllData);
 
@@ -38,7 +34,7 @@ export function SettingsModal() {
           <div>
             <h2 className="text-xl font-display font-bold text-white">Settings</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Budgets, small-expense leak limit, and optional AI Coach.
+              Personalize currency, weekly budget, and small-expense leak limit.
             </p>
           </div>
           <button
@@ -104,108 +100,6 @@ export function SettingsModal() {
                 onChange={(e) => setSmallThreshold(Number.parseFloat(e.target.value))}
                 className="w-full rounded-xl bg-[#18181b] border border-white/12 px-3.5 py-2.5 text-sm font-mono text-white outline-none focus:border-white/40"
               />
-            </div>
-          </div>
-
-          {/* Optional AI Coach */}
-          <div className="rounded-2xl bg-[#18181b]/80 border border-white/10 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-white" />
-                <span className="text-xs font-bold text-white">Optional AI Coach (LLM Endpoint)</span>
-              </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={aiCoach.enabled}
-                  onChange={(e) => setAiCoach({ enabled: e.target.checked })}
-                  className="accent-white"
-                />
-                Enable
-              </label>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Saveefiy works 100% offline by default. Optionally attach an OpenAI-compatible chat endpoint for extra advice. API keys stay strictly in memory for this session.
-            </p>
-            {aiCoach.enabled && (
-              <div className="space-y-2.5 pt-1">
-                <input
-                  type="url"
-                  value={aiCoach.endpoint}
-                  onChange={(e) => setAiCoach({ endpoint: e.target.value })}
-                  placeholder="https://api.openai.com/v1/chat/completions"
-                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs text-white outline-none focus:border-white/40"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={aiCoach.model}
-                    onChange={(e) => setAiCoach({ model: e.target.value })}
-                    placeholder="gpt-4o-mini"
-                    className="rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
-                  />
-                  <input
-                    type="password"
-                    value={aiCoach.apiKey}
-                    onChange={(e) => setAiCoach({ apiKey: e.target.value })}
-                    placeholder="API key (memory only)"
-                    className="rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Optional Voice & Receipt Vision API Keys */}
-          <div className="rounded-2xl bg-[#18181b]/80 border border-white/10 p-4 space-y-3">
-            <div>
-              <span className="text-xs font-bold text-white block">
-                Optional Voice &amp; Receipt Vision API Keys
-              </span>
-              <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
-                Voice &amp; Receipt scanning already work free with zero keys (Web Speech + offline OCR). Add keys below for higher accuracy — stored <strong className="text-white">strictly in memory</strong> and never saved.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <div className="space-y-1">
-                <label htmlFor="groq-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  Groq API Key (Whisper Voice — fast &amp; free tier)
-                </label>
-                <input
-                  id="groq-key"
-                  type="password"
-                  value={apiKeys.groqApiKey}
-                  onChange={(e) => setApiKeys({ groqApiKey: e.target.value })}
-                  placeholder="gsk_..."
-                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="gemini-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  Google Gemini API Key (Receipt &amp; UPI Vision — free tier)
-                </label>
-                <input
-                  id="gemini-key"
-                  type="password"
-                  value={apiKeys.geminiApiKey}
-                  onChange={(e) => setApiKeys({ geminiApiKey: e.target.value })}
-                  placeholder="AIza..."
-                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="openai-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  OpenAI API Key (Fallback for Whisper + Vision)
-                </label>
-                <input
-                  id="openai-key"
-                  type="password"
-                  value={apiKeys.openaiApiKey}
-                  onChange={(e) => setApiKeys({ openaiApiKey: e.target.value })}
-                  placeholder="sk-..."
-                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
-                />
-              </div>
             </div>
           </div>
 

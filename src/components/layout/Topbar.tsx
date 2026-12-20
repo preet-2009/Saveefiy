@@ -29,7 +29,6 @@ export function Topbar({ onOpenHelp }: TopbarProps) {
   const setSettingsOpen = usePocketStore((s) => s.setSettingsOpen);
   const reminderBannerDue = usePocketStore((s) => s.reminderBannerDue);
   const triggerWeeklyCheckIn = usePocketStore((s) => s.triggerWeeklyCheckIn);
-  const aiEnabled = usePocketStore((s) => s.aiCoach.enabled && Boolean(s.aiCoach.endpoint.trim()));
 
   const navigateWithMorph = (target: ActiveView, triggerEl: HTMLElement | null) => {
     if (target === activeView) return;
@@ -115,11 +114,6 @@ export function Topbar({ onOpenHelp }: TopbarProps) {
             <span className="font-display font-bold text-[14.5px] tracking-[1.6px] text-white">
               Saveefiy
             </span>
-            {aiEnabled && (
-              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white/10 text-zinc-300 border border-white/15">
-                AI+
-              </span>
-            )}
           </button>
         </div>
 
