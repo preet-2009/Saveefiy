@@ -2,6 +2,7 @@ import type {
   CategoryTotal,
   Expense,
   ExpenseCategory,
+  HeatmapDay,
   RecurringFrequency,
   RecurringLeak,
   SavingsGoal,
@@ -267,4 +268,107 @@ export function simulateGoalAcceleration(
     acceleratedWeeks,
     weeksSaved: Math.max(0, baseWeeks - acceleratedWeeks),
   };
+}
+
+/**
+ * Builds an 84-day (12-week, Monday-aligned) activity heatmap for No-Spend & Savings discipline.
+ * Levels:
+ *  0 = future day (not yet reached)
+ *  1 = spent over daily budget pace
+ *  2 = spent within daily budget pace
+ *  3 = no-spend day (zero spent!)
+ *  4 = savings deposit day (glowing snow white!)
+ */
+export function computeActivityHeatmap(
+  expenses: Expense[],
+  goals: SavingsGoal[],
+  weeklyBudget: number,
+  weeks = 12,
+  now: Date = new Date(),
+): {
+  days: HeatmapDay[];
+  noSpendLast30: number;
+  savingsDaysLast30: number;
+  disciplineStreakDays: number;
+} {
+  const todayStr = toLocalDateStr(now);
+  const currentWeekStart = getWeekStart(now);
+  const startDate = addDays(currentWeekStart, -(weeks - 1) * 7);
+  const totalDays = weeks * 7;
+  const dailyPace = weeklyBudget / 7;
+
+  const spentMap = new Map<string, { total: number; count: number }>();
+  for (const e of expenses) {
+    const prev = spentMap.get(e.date) ?? { total: 0, count: 0 };
+    spentMap.set(e.date, { total: prev.total + e.amount, count: prev.count + 1 });
+  }
+
+  const savedMap = new Map<string, number>();
+  for (const g of goals) {
+    for (const c of g.contributions) {
+      if (c.amount > 0) {
+        savedMap.set(c.date, (savedMap.get(c.date) ?? 0) + c.amount);
+      }
+    }
+  }
+
+  const days: HeatmapDay[] = [];
+  for (let i = 0; i < totalDays; i += 1) {
+    const date = addDays(startDate, i);
+    const isFuture = date > todayStr;
+    const spendEntry = spentMap.get(date) ?? { total: 0, count: 0 };
+    const saved = savedMap.get(date) ?? 0;
+    const isNoSpend = !isFuture && spendEntry.total === 0;
+    const isOverDailyPace = !isFuture && dailyPace > 0 && spendEntry.total > dailyPace;
+
+    let level: HeatmapDay['level'] = 0;
+    if (!isFuture) {
+      if (saved > 0) level = 4;
+      else if (isNoSpend) level = 3;
+      else if (isOverDailyPace) level = 1;
+      else level = 2;
+    }
+
+    days.push({
+      date,
+      spent: spendEntry.total,
+      saved,
+      expenseCount: spendEntry.count,
+      isNoSpend,
+      isOverDailyPace,
+      isFuture,
+      level,
+    });
+  }
+
+  const cutoff30 = addDays(todayStr, -29);
+  let noSpendLast30 = 0;
+  let savingsDaysLast30 = 0;
+  for (const d of days) {
+    if (!d.isFuture && d.date >= cutoff30) {
+      if (d.isNoSpend) noSpendLast30 += 1;
+      if (d.saved > 0) savingsDaysLast30 += 1;
+    }
+  }
+
+  // Consecutive days ending today (or yesterday) that were either no-spend or had a savings deposit
+  let disciplineStreakDays = 0;
+  const byDate = new Map(days.map((d) => [d.date, d]));
+  let cursor = todayStr;
+  const todayEntry = byDate.get(cursor);
+  if (todayEntry && !todayEntry.isNoSpend && todayEntry.saved <= 0) {
+    cursor = addDays(cursor, -1);
+  }
+  while (true) {
+    const entry = byDate.get(cursor);
+    if (!entry || entry.isFuture) break;
+    if (entry.isNoSpend || entry.saved > 0) {
+      disciplineStreakDays += 1;
+      cursor = addDays(cursor, -1);
+    } else {
+      break;
+    }
+  }
+
+  return { days, noSpendLast30, savingsDaysLast30, disciplineStreakDays };
 }

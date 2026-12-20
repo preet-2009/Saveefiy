@@ -7,7 +7,9 @@ import type {
   CustomCategoryRule,
   Expense,
   ExpenseCategory,
+  MultimodalApiKeys,
   PersistedPocketData,
+  ReceiptScanData,
   RecurringFrequency,
   SavingsGoal,
   ThemeMode,
@@ -57,6 +59,14 @@ function loadPersistedState(): PersistedPocketData | null {
       checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
       customRules: Array.isArray(parsed.customRules) ? parsed.customRules : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      resistedSavings:
+        typeof parsed.resistedSavings === 'number' && parsed.resistedSavings >= 0
+          ? parsed.resistedSavings
+          : 0,
+      resistedCount:
+        typeof parsed.resistedCount === 'number' && parsed.resistedCount >= 0
+          ? parsed.resistedCount
+          : 0,
       aiCoachMeta: parsed.aiCoachMeta ?? { enabled: false, endpoint: '', model: 'gpt-4o-mini' },
     };
   } catch {
@@ -75,6 +85,8 @@ function saveState(state: {
   checkIns: WeeklyCheckIn[];
   customRules: CustomCategoryRule[];
   messages: ChatMessage[];
+  resistedSavings: number;
+  resistedCount: number;
   aiCoach: AiCoachConfig;
 }) {
   try {
@@ -90,6 +102,8 @@ function saveState(state: {
       checkIns: state.checkIns.slice(0, 26),
       customRules: state.customRules,
       messages: state.messages.slice(-80),
+      resistedSavings: state.resistedSavings,
+      resistedCount: state.resistedCount,
       aiCoachMeta: {
         enabled: state.aiCoach.enabled,
         endpoint: state.aiCoach.endpoint,
@@ -127,7 +141,10 @@ interface PocketStoreState {
   checkIns: WeeklyCheckIn[];
   customRules: CustomCategoryRule[];
   messages: ChatMessage[];
+  resistedSavings: number;
+  resistedCount: number;
   aiCoach: AiCoachConfig;
+  apiKeys: MultimodalApiKeys;
   aiLoading: boolean;
   toasts: ToastItem[];
   reminderBannerDue: boolean;
@@ -139,9 +156,15 @@ interface PocketStoreState {
   setWeeklyBudget: (amount: number) => void;
   setSmallExpenseThreshold: (amount: number) => void;
   setAiCoach: (patch: Partial<AiCoachConfig>) => void;
+  setApiKeys: (patch: Partial<MultimodalApiKeys>) => void;
 
-  sendChatMessage: (text: string) => Promise<void>;
+  sendChatMessage: (text: string, source?: 'chat' | 'voice') => Promise<void>;
   clearChat: () => void;
+
+  appendReceiptScanMessage: (receipt: ReceiptScanData) => void;
+  resolveReceiptScan: (messageId: string, decision: 'logged' | 'skipped', draft: ReceiptScanData, targetGoalId?: string) => void;
+  resolveImpulseCheck: (messageId: string, decision: 'skipped' | 'bought', targetGoalId?: string) => void;
+  toggleSplitParticipantSettled: (expenseId: string, participantName: string) => void;
 
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt'>) => void;
   importExpenses: (expenses: Expense[]) => void;
@@ -149,7 +172,7 @@ interface PocketStoreState {
   deleteExpense: (id: string) => void;
 
   createGoal: (goal: Omit<SavingsGoal, 'id' | 'createdAt' | 'contributions' | 'savedAmount'> & { savedAmount?: number }) => void;
-  contributeToGoal: (goalId: string, amount: number, note?: string, date?: string) => void;
+  contributeToGoal: (goalId: string, amount: number, note?: string, date?: string, silent?: boolean) => void;
   deleteGoal: (goalId: string) => void;
 
   updateReminder: (patch: Partial<WeeklyReminderConfig>) => void;
@@ -190,11 +213,18 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
     checkIns: persisted?.checkIns ?? [],
     customRules: persisted?.customRules ?? [],
     messages: persisted?.messages ?? defaultSeed?.messages ?? [],
+    resistedSavings: persisted?.resistedSavings ?? 0,
+    resistedCount: persisted?.resistedCount ?? 0,
     aiCoach: {
       enabled: persisted?.aiCoachMeta.enabled ?? false,
       endpoint: persisted?.aiCoachMeta.endpoint ?? '',
       model: persisted?.aiCoachMeta.model ?? 'gpt-4o-mini',
       apiKey: '',
+    },
+    apiKeys: {
+      groqApiKey: '',
+      geminiApiKey: '',
+      openaiApiKey: '',
     },
     aiLoading: false,
     toasts: [],
@@ -238,7 +268,12 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
       persist();
     },
 
-    sendChatMessage: async (text) => {
+    setApiKeys: (patch) => {
+      // Strictly runtime memory only — never written to localStorage
+      set((s) => ({ apiKeys: { ...s.apiKeys, ...patch } }));
+    },
+
+    sendChatMessage: async (text, source = 'chat') => {
       const trimmed = text.trim();
       if (!trimmed) return;
       const now = new Date();
@@ -259,6 +294,7 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
         reminder: stateBefore.reminder,
         customRules: stateBefore.customRules,
         now,
+        source,
       });
 
       // Apply actions cleanly
@@ -405,6 +441,142 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
       persist();
     },
 
+    appendReceiptScanMessage: (receipt) => {
+      const now = new Date();
+      const label =
+        receipt.engine === 'gemini_vision'
+          ? 'Gemini Vision'
+          : receipt.engine === 'openai_vision'
+            ? 'OpenAI Vision'
+            : 'Offline OCR';
+      const userMsg: ChatMessage = {
+        id: `user-rcpt-${now.getTime()}`,
+        role: 'user',
+        text: `📎 Scanned receipt image (${label})`,
+        timestamp: now.toISOString(),
+      };
+      const botMsg: ChatMessage = {
+        id: `bot-rcpt-${now.getTime()}`,
+        role: 'bot',
+        text:
+          receipt.amount > 0
+            ? `Scanned **${receipt.merchant}** (${formatMoney(receipt.amount, get().currency)}) via **${label}**. Verify the details below and log it (or skip & save it!).`
+            : `Read your receipt via **${label}**, though I couldn't spot a clear total. Enter the amount below and confirm.`,
+        timestamp: new Date(now.getTime() + 10).toISOString(),
+        card: { type: 'receipt_scanned', receipt },
+      };
+      set((s) => ({ messages: [...s.messages, userMsg, botMsg] }));
+      persist();
+    },
+
+    resolveReceiptScan: (messageId, decision, draft, targetGoalId) => {
+      const state = get();
+      const now = new Date();
+      const updatedMsgs = state.messages.map((m) => {
+        if (m.id !== messageId || m.card?.type !== 'receipt_scanned') return m;
+        return {
+          ...m,
+          card: { ...m.card, receipt: { ...draft, status: decision } },
+        };
+      });
+      set({ messages: updatedMsgs });
+
+      if (decision === 'logged' && draft.amount > 0) {
+        get().addExpense({
+          title: draft.merchant.trim() || 'Scanned Receipt',
+          amount: Math.round(draft.amount * 100) / 100,
+          category: draft.category,
+          date: draft.date || toLocalDateStr(now),
+          recurring: draft.recurring,
+          frequency: draft.recurring ? 'monthly' : undefined,
+          source: 'receipt',
+        });
+      } else if (decision === 'skipped' && draft.amount > 0) {
+        const goal = state.goals.find((g) => g.id === targetGoalId) ?? state.goals[0];
+        if (goal) {
+          get().contributeToGoal(goal.id, draft.amount, `Skipped ${draft.merchant}`, undefined, true);
+        }
+        set((s) => ({
+          resistedSavings: Math.round((s.resistedSavings + draft.amount) * 100) / 100,
+          resistedCount: s.resistedCount + 1,
+        }));
+        persist();
+        get().pushToast(
+          `Saved ${formatMoney(draft.amount, state.currency)}!`,
+          goal ? `Moved to ${goal.name}` : 'Counted as an Impulse Win',
+          'success',
+        );
+      } else {
+        persist();
+      }
+    },
+
+    resolveImpulseCheck: (messageId, decision, targetGoalId) => {
+      const state = get();
+      const msg = state.messages.find((m) => m.id === messageId);
+      if (!msg || msg.card?.type !== 'impulse_check') return;
+      const check = msg.card.check;
+      if (check.status !== 'pending') return;
+
+      const now = new Date();
+      set({
+        messages: state.messages.map((m) => {
+          if (m.id !== messageId || m.card?.type !== 'impulse_check') return m;
+          return {
+            ...m,
+            card: {
+              ...m.card,
+              check: { ...m.card.check, status: decision, resolvedAt: now.toISOString() },
+            },
+          };
+        }),
+      });
+
+      if (decision === 'skipped') {
+        const goal = state.goals.find((g) => g.id === (targetGoalId ?? check.primaryGoalId)) ?? state.goals[0];
+        if (goal) {
+          get().contributeToGoal(goal.id, check.amount, `Skipped buying ${check.itemName}`, undefined, true);
+        }
+        set((s) => ({
+          resistedSavings: Math.round((s.resistedSavings + check.amount) * 100) / 100,
+          resistedCount: s.resistedCount + 1,
+        }));
+        persist();
+        get().pushToast(
+          `Impulse Win! +${formatMoney(check.amount, state.currency)}`,
+          goal ? `Added straight to ${goal.name}` : `Skipped ${check.itemName}`,
+          'success',
+        );
+      } else {
+        get().addExpense({
+          title: check.itemName,
+          amount: check.amount,
+          category: check.category,
+          date: toLocalDateStr(now),
+          recurring: false,
+          source: 'chat',
+        });
+      }
+    },
+
+    toggleSplitParticipantSettled: (expenseId, participantName) => {
+      set((s) => ({
+        expenses: s.expenses.map((e) => {
+          if (e.id !== expenseId || !e.split) return e;
+          return {
+            ...e,
+            split: {
+              ...e.split,
+              participants: e.split.participants.map((p) =>
+                p.name === participantName ? { ...p, settled: !p.settled } : p,
+              ),
+            },
+          };
+        }),
+      }));
+      persist();
+    },
+
     addExpense: (expense) => {
       const entry: Expense = {
         ...expense,
@@ -480,7 +652,7 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
       get().pushToast('Savings goal added', goal.name, 'success');
     },
 
-    contributeToGoal: (goalId, amount, note, date) => {
+    contributeToGoal: (goalId, amount, note, date, silent = false) => {
       if (!Number.isFinite(amount) || amount <= 0) return;
       const now = new Date();
       let goalName = 'Goal';
@@ -508,11 +680,13 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
         }),
       }));
       persist();
-      get().pushToast(
-        hitComplete ? `Goal reached: ${goalName}!` : `Saved ${formatMoney(amount, get().currency)}`,
-        hitComplete ? 'Awesome consistency — time to set a new target!' : `Added to ${goalName}`,
-        'success',
-      );
+      if (!silent) {
+        get().pushToast(
+          hitComplete ? `Goal reached: ${goalName}!` : `Saved ${formatMoney(amount, get().currency)}`,
+          hitComplete ? 'Awesome consistency — time to set a new target!' : `Added to ${goalName}`,
+          'success',
+        );
+      }
     },
 
     deleteGoal: (goalId) => {
@@ -611,6 +785,8 @@ export const usePocketStore = create<PocketStoreState>((set, get) => {
         checkIns: [],
         customRules: [],
         messages: [],
+        resistedSavings: 0,
+        resistedCount: 0,
       });
       persist();
       get().pushToast('All data cleared', undefined, 'info');

@@ -1,42 +1,77 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Bell, Clock, RotateCcw, Sparkles, ReceiptText, Repeat, Target, CalendarCheck } from 'lucide-react';
+import {
+  Send,
+  Bell,
+  Clock,
+  RotateCcw,
+  Sparkles,
+  ReceiptText,
+  ShieldCheck,
+  Target,
+  CalendarCheck,
+  Mic,
+  MicOff,
+  ImagePlus,
+  Loader2,
+} from 'lucide-react';
 import { usePocketStore } from '../../store/usePocketStore';
 import { CURRENCIES } from '../../lib/currency';
 import { SaveefiyCrest } from '../ui/SaveefiyCrest';
 import { SnowInputDecor } from '../ui/SnowInputDecor';
 import { ChatMessageCard } from './ChatMessageCard';
 import { DotMorph } from '../../lib/dotMorph';
+import {
+  hasCloudVoiceKey,
+  isWebSpeechSupported,
+  startBrowserVoiceRecognition,
+  transcribeAudioWithCloudApi,
+  type VoiceRecognitionSession,
+} from '../../lib/voiceEngine';
+import { scanReceiptImage } from '../../lib/receiptScanner';
 
 export function ChatWorkspace() {
   const messages = usePocketStore((s) => s.messages);
   const currency = usePocketStore((s) => s.currency);
   const aiLoading = usePocketStore((s) => s.aiLoading);
   const reminderBannerDue = usePocketStore((s) => s.reminderBannerDue);
+  const apiKeys = usePocketStore((s) => s.apiKeys);
+  const customRules = usePocketStore((s) => s.customRules);
   const sendChatMessage = usePocketStore((s) => s.sendChatMessage);
+  const appendReceiptScanMessage = usePocketStore((s) => s.appendReceiptScanMessage);
   const clearChat = usePocketStore((s) => s.clearChat);
   const triggerWeeklyCheckIn = usePocketStore((s) => s.triggerWeeklyCheckIn);
   const snoozeWeeklyReminder = usePocketStore((s) => s.snoozeWeeklyReminder);
+  const pushToast = usePocketStore((s) => s.pushToast);
 
   const [input, setInput] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [scanLabel, setScanLabel] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const prevLenRef = useRef(messages.length);
+  const speechSessionRef = useRef<VoiceRecognitionSession | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaChunksRef = useRef<Blob[]>([]);
 
   const meta = CURRENCIES[currency];
   const isEmpty = messages.length === 0;
 
   const starterCards = [
     {
-      title: 'Log & categorize spends',
-      desc: 'Auto-sort coffee, rides, prints & snacks',
-      prompt: `chai ${currency === 'INR' ? '25' : '2'}, auto ${currency === 'INR' ? '45' : '3'}, xerox ${currency === 'INR' ? '30' : '2'}`,
+      title: 'Log, split & categorize',
+      desc: 'Auto-sort & split bills with friends',
+      prompt: `pizza ${currency === 'INR' ? '600' : '30'} split 3 ways with Rahul and Priya`,
       Icon: ReceiptText,
     },
     {
-      title: 'Spot recurring leaks',
-      desc: 'Catch repeated habits & subscriptions',
-      prompt: 'Where am I overspending?',
-      Icon: Repeat,
+      title: 'Should I buy this?',
+      desc: 'Impulse Shield checks budget & goals',
+      prompt: `Should I buy a ${currency === 'INR' ? '900' : '45'} hoodie?`,
+      Icon: ShieldCheck,
     },
     {
       title: 'Set a savings goal',
@@ -85,13 +120,26 @@ export function ChatWorkspace() {
     prevLenRef.current = messages.length;
   }, [messages]);
 
-  const dispatchPrompt = async (text: string, originEl?: Element | null) => {
+  useEffect(() => {
+    return () => {
+      speechSessionRef.current?.stop();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    };
+  }, []);
+
+  const dispatchPrompt = async (
+    text: string,
+    originEl?: Element | null,
+    source: 'chat' | 'voice' = 'chat',
+  ) => {
     const q = text.trim();
     if (!q) return;
     if (isEmpty && originEl) {
       const hero = document.getElementById('welcomeHero');
       const pts = DotMorph.capture(hero ?? originEl, 180);
-      await sendChatMessage(q);
+      await sendChatMessage(q, source);
       requestAnimationFrame(() => {
         const msgBox = scrollRef.current?.querySelector('.saveefiy-user-bubble') ?? null;
         if (pts && msgBox) {
@@ -103,7 +151,7 @@ export function ChatWorkspace() {
     if (originEl) {
       DotMorph.burst(originEl, 42);
     }
-    await sendChatMessage(q);
+    await sendChatMessage(q, source);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -113,7 +161,7 @@ export function ChatWorkspace() {
     setInput('');
     if (inputRef.current) inputRef.current.style.height = 'auto';
     const sendBtn = document.getElementById('saveefiySendBtn');
-    await dispatchPrompt(q, sendBtn);
+    await dispatchPrompt(q, sendBtn, 'chat');
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -123,8 +171,140 @@ export function ChatWorkspace() {
     }
   };
 
+  const toggleVoice = async () => {
+    // Stop active recording
+    if (isRecording) {
+      speechSessionRef.current?.stop();
+      speechSessionRef.current = null;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      setIsRecording(false);
+      return;
+    }
+
+    // 1. Optional Groq / OpenAI Whisper audio capture
+    if (hasCloudVoiceKey(apiKeys) && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaChunksRef.current = [];
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) mediaChunksRef.current.push(ev.data);
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(mediaChunksRef.current, { type: 'audio/webm' });
+          if (blob.size < 200) return;
+          setIsTranscribing(true);
+          try {
+            const res = await transcribeAudioWithCloudApi(blob, apiKeys);
+            setInput(res.text);
+            const sendBtn = document.getElementById('saveefiySendBtn');
+            await dispatchPrompt(res.text, sendBtn, 'voice');
+            setInput('');
+          } catch (err) {
+            pushToast(
+              'Voice transcription failed',
+              err instanceof Error ? err.message : 'Try speaking again.',
+              'warning',
+            );
+          } finally {
+            setIsTranscribing(false);
+          }
+        };
+
+        recorder.start();
+        setIsRecording(true);
+        return;
+      } catch {
+        pushToast('Microphone unavailable', 'Allow mic permission or type your expense.', 'warning');
+        return;
+      }
+    }
+
+    // 2. Built-in browser Web Speech API (zero API key!)
+    if (!isWebSpeechSupported()) {
+      pushToast(
+        'Voice input unsupported in this browser',
+        'Use Chrome/Edge/Safari, or add a free Groq Whisper key in Settings.',
+        'warning',
+      );
+      return;
+    }
+
+    const session = startBrowserVoiceRecognition({
+      onInterim: (phrase) => setInput(phrase),
+      onFinal: (finalPhrase) => {
+        setInput('');
+        void dispatchPrompt(finalPhrase, document.getElementById('saveefiySendBtn'), 'voice');
+      },
+      onError: (msg) => {
+        pushToast('Voice input error', msg, 'warning');
+        setIsRecording(false);
+      },
+      onEnd: () => {
+        speechSessionRef.current = null;
+        setIsRecording(false);
+      },
+    });
+    if (session) {
+      speechSessionRef.current = session;
+      setIsRecording(true);
+    }
+  };
+
+  const handleReceiptFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      pushToast('Upload an image file', 'Supports JPG, PNG, and WebP receipts or UPI screenshots.', 'warning');
+      return;
+    }
+    setScanLabel('Preparing receipt scan…');
+    try {
+      const receipt = await scanReceiptImage(file, apiKeys, customRules, (lbl) => setScanLabel(lbl));
+      appendReceiptScanMessage(receipt);
+    } catch (err) {
+      pushToast(
+        'Receipt scan failed',
+        err instanceof Error ? err.message : 'Try a clearer screenshot or add a Gemini key in Settings.',
+        'warning',
+      );
+    } finally {
+      setScanLabel(null);
+    }
+  };
+
   return (
-    <div className="flex flex-col h-[calc(100vh-60px)] relative">
+    <div
+      className="flex flex-col h-[calc(100vh-60px)] relative"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setIsDragging(true);
+        }
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) void handleReceiptFile(file);
+      }}
+    >
+      {/* Drag-and-drop overlay */}
+      {isDragging && (
+        <div className="absolute inset-3 z-40 rounded-3xl border-2 border-dashed border-white/60 bg-black/80 backdrop-blur-sm flex items-center justify-center pointer-events-none">
+          <div className="text-center space-y-2">
+            <ImagePlus className="w-8 h-8 text-white mx-auto" />
+            <p className="font-display font-bold text-white text-lg">Drop receipt or UPI screenshot</p>
+            <p className="text-xs text-zinc-400">Saveefiy extracts merchant, amount &amp; category automatically</p>
+          </div>
+        </div>
+      )}
+
       {/* Weekly Reminder Due Banner */}
       {reminderBannerDue && (
         <div className="max-w-[780px] w-full mx-auto px-4 pt-3 z-10">
@@ -176,15 +356,15 @@ export function ChatWorkspace() {
 
             <div className="presence-pill">
               <span className="presence-dot" />
-              <span>Tracks small spends, goals &amp; weekly reminders</span>
+              <span>Voice · Receipt Scan · Impulse Shield · Weekly Reminders</span>
             </div>
 
             <h1 className="font-display font-bold text-3xl sm:text-4xl tracking-tight text-white">
               Ready to save smarter?
             </h1>
 
-            <p className="text-sm sm:text-[15px] text-zinc-400 max-w-[470px] leading-relaxed">
-              Log everyday expenses in plain English. I auto-categorize them, catch small recurring leaks, plan savings goals, and nudge you every week.
+            <p className="text-sm sm:text-[15px] text-zinc-400 max-w-[490px] leading-relaxed">
+              Type, speak, or drop a receipt screenshot. Saveefiy categorizes spends, splits bills, stops impulse buys, plans savings goals, and checks in weekly.
             </p>
 
             {/* 2×2 Monochrome Starter Card Grid */}
@@ -252,9 +432,69 @@ export function ChatWorkspace() {
 
       {/* Bottom Snow-Capped Frosted Composer */}
       <div className="px-4 sm:px-5 pt-2 pb-4 bg-gradient-to-t from-[#050505] via-[#050505]/92 to-transparent relative z-10">
-        <div className="max-w-[780px] mx-auto">
+        <div className="max-w-[780px] mx-auto space-y-2">
+          {/* Active Voice / Receipt Status Pill */}
+          {(isRecording || isTranscribing || scanLabel) && (
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#18181b] border border-white/25 text-xs font-mono text-white shadow-panel">
+                {isRecording ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                    Listening… tap mic to stop &amp; send
+                  </>
+                ) : (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {isTranscribing ? 'Transcribing audio…' : scanLabel}
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
           <form onSubmit={(e) => void handleSubmit(e)} className="saveefiy-input-box">
             <SnowInputDecor />
+
+            {/* Hidden Receipt File Picker */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleReceiptFile(file);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+
+            {/* Receipt / UPI Screenshot Scanner Button */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={Boolean(scanLabel)}
+              title="Scan receipt or UPI screenshot"
+              aria-label="Scan receipt or UPI screenshot"
+              className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition shrink-0 disabled:opacity-40"
+            >
+              {scanLabel ? <Loader2 className="w-[18px] h-[18px] animate-spin" /> : <ImagePlus className="w-[18px] h-[18px]" />}
+            </button>
+
+            {/* Voice Expense Logging Button */}
+            <button
+              type="button"
+              onClick={() => void toggleVoice()}
+              disabled={isTranscribing}
+              title={isRecording ? 'Stop voice recording' : 'Speak an expense'}
+              aria-label={isRecording ? 'Stop voice recording' : 'Voice expense input'}
+              className={`p-2 rounded-full transition shrink-0 disabled:opacity-40 ${
+                isRecording
+                  ? 'bg-white text-[#050505] shadow-[0_0_16px_rgba(255,255,255,0.55)] animate-pulse'
+                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              {isRecording ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+            </button>
 
             <textarea
               ref={inputRef}
@@ -267,9 +507,13 @@ export function ChatWorkspace() {
                 e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
               }}
               onKeyDown={handleKeyDown}
-              placeholder={`Log spend ("coffee ${meta.symbol}120"), set goal, or ask "weekly report"...`}
+              placeholder={
+                isRecording
+                  ? 'Listening… speak like "coffee 120 and auto 40"'
+                  : `Type, speak, drop receipt, or ask "should I buy ${meta.symbol}900 hoodie?"`
+              }
               aria-label="Message Saveefiy"
-              className="flex-1 bg-transparent border-0 outline-none resize-none text-[15px] text-white placeholder:text-zinc-500 px-2.5 py-1.5 leading-snug max-h-[140px]"
+              className="flex-1 bg-transparent border-0 outline-none resize-none text-[15px] text-white placeholder:text-zinc-500 px-1.5 py-1.5 leading-snug max-h-[140px]"
             />
 
             <button
@@ -283,8 +527,8 @@ export function ChatWorkspace() {
             </button>
           </form>
 
-          <p className="text-center text-[11px] text-zinc-500 mt-2 tracking-wide">
-            Saveefiy categorizes expenses, tracks savings goals &amp; sends weekly reminders · Press Enter to send
+          <p className="text-center text-[11px] text-zinc-500 tracking-wide">
+            Voice · Receipt Scan · Split Bills · Impulse Shield · Press Enter to send
           </p>
         </div>
       </div>

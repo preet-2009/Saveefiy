@@ -51,6 +51,20 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             </h3>
             <ul className="space-y-1.5 text-xs text-zinc-400">
               <li>
+                <strong className="text-white">Voice logging:</strong> Tap the mic icon in the input bar and speak your expenses
+              </li>
+              <li>
+                <strong className="text-white">Receipt scanner:</strong> Upload or drag-and-drop any bill or UPI screenshot
+              </li>
+              <li>
+                <strong className="text-white">Split bills:</strong>{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white/[0.07] text-white font-mono">pizza 600 split 3 ways with Rahul and Priya</code>
+              </li>
+              <li>
+                <strong className="text-white">Impulse Shield:</strong>{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white/[0.07] text-white font-mono">Should I buy a 900 hoodie?</code>
+              </li>
+              <li>
                 <strong className="text-white">Log expenses:</strong>{' '}
                 <code className="px-1.5 py-0.5 rounded bg-white/[0.07] text-white font-mono">chai 25, auto 45, xerox 30</code>
               </li>

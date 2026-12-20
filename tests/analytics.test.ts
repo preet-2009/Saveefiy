@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeActivityHeatmap,
   computeCategoryTotals,
   computeSavingsStreakWeeks,
   detectRecurringLeaks,
@@ -105,5 +106,29 @@ describe('analytics', () => {
       },
     ];
     expect(computeSavingsStreakWeeks(goals, NOW)).toBe(3);
+  });
+
+  it('builds a 12-week no-spend & savings heatmap accurately', () => {
+    const goals: SavingsGoal[] = [
+      {
+        id: 'g1',
+        name: 'Trip',
+        targetAmount: 2000,
+        savedAmount: 300,
+        targetDate: '2027-03-01',
+        createdAt: NOW.toISOString(),
+        contributions: [{ id: 'c1', amount: 300, date: '2026-12-19' }],
+      },
+    ];
+    const hm = computeActivityHeatmap(sampleExpenses, goals, 1400, 12, NOW);
+    expect(hm.days).toHaveLength(84);
+    const todayCell = hm.days.find((d) => d.date === '2026-12-19');
+    expect(todayCell?.level).toBe(4); // saved day
+    expect(todayCell?.saved).toBe(300);
+    const noSpendCell = hm.days.find((d) => d.date === '2026-12-18');
+    expect(noSpendCell?.isNoSpend).toBe(true);
+    expect(noSpendCell?.level).toBe(3);
+    expect(hm.noSpendLast30).toBeGreaterThan(20);
+    expect(hm.savingsDaysLast30).toBe(1);
   });
 });

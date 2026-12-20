@@ -385,6 +385,16 @@ export function ExpensesView() {
                               Small
                             </span>
                           )}
+                          {item.split && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white text-[#050505] font-semibold">
+                              ÷{item.split.splitCount}
+                            </span>
+                          )}
+                          {(item.source === 'voice' || item.source === 'receipt') && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.08] text-zinc-300 border border-white/15 capitalize">
+                              {item.source}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

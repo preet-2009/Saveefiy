@@ -111,4 +111,49 @@ describe('processChatMessage', () => {
     const res = processChatMessage('set weekly budget to 2500', baseCtx());
     expect(res.actions).toEqual([{ type: 'set_weekly_budget', amount: 2500 }]);
   });
+
+  it('evaluates Impulse Shield purchases against budget and active goals', () => {
+    const goal = {
+      id: 'g-hp',
+      name: 'Headphones',
+      targetAmount: 3000,
+      savedAmount: 1000,
+      targetDate: '2027-02-27',
+      createdAt: NOW.toISOString(),
+      contributions: [],
+    };
+    const res = processChatMessage(
+      'Should I buy a 900 hoodie?',
+      baseCtx({ goals: [goal], weeklyBudget: 1000 }),
+    );
+    expect(res.card?.type).toBe('impulse_check');
+    if (res.card?.type !== 'impulse_check') return;
+    expect(res.card.check.verdict).toBe('hold_off');
+    expect(res.card.check.amount).toBe(900);
+    expect(res.card.check.itemName).toBe('Hoodie');
+    expect(res.card.check.primaryGoalName).toBe('Headphones');
+    expect(res.actions).toHaveLength(0);
+  });
+
+  it('splits group bills and logs only the user share with participant tracking', () => {
+    const res = processChatMessage('pizza 600 split 3 ways with Rahul and Priya', baseCtx());
+    expect(res.actions[0]?.type).toBe('add_expenses');
+    if (res.actions[0]?.type !== 'add_expenses') return;
+    const exp = res.actions[0].expenses[0];
+    expect(exp?.title).toBe('Pizza');
+    expect(exp?.amount).toBe(200);
+    expect(exp?.category).toBe('food_drinks');
+    expect(exp?.source).toBe('split');
+    expect(exp?.split?.totalBill).toBe(600);
+    expect(exp?.split?.splitCount).toBe(3);
+    expect(exp?.split?.participants.map((p) => p.name)).toEqual(['Rahul', 'Priya']);
+  });
+
+  it('infers split count from named friends when no explicit number is provided', () => {
+    const res = processChatMessage('dinner 1200 split with Rahul, Amit and Sara', baseCtx());
+    if (res.actions[0]?.type !== 'add_expenses') return;
+    const exp = res.actions[0].expenses[0];
+    expect(exp?.split?.splitCount).toBe(4);
+    expect(exp?.amount).toBe(300);
+  });
 });

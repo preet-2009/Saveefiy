@@ -33,6 +33,7 @@ import {
 import { EChartBox } from '../charts/EChartBox';
 import { buildCategoryDonutOption, buildWeeklySpendBarOption } from '../charts/ChartBuilders';
 import { CategoryPill } from '../ui/CategoryPill';
+import { ActivityHeatmap } from './ActivityHeatmap';
 
 export function InsightsView() {
   const expenses = usePocketStore((s) => s.expenses);
@@ -141,6 +142,9 @@ export function InsightsView() {
           </p>
         </div>
       </div>
+
+      {/* No-Spend & Savings Habit Heatmap */}
+      <ActivityHeatmap />
 
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

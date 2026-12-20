@@ -14,6 +14,8 @@ export function SettingsModal() {
   const setSmallThreshold = usePocketStore((s) => s.setSmallExpenseThreshold);
   const aiCoach = usePocketStore((s) => s.aiCoach);
   const setAiCoach = usePocketStore((s) => s.setAiCoach);
+  const apiKeys = usePocketStore((s) => s.apiKeys);
+  const setApiKeys = usePocketStore((s) => s.setApiKeys);
   const loadSampleData = usePocketStore((s) => s.loadSampleData);
   const clearAllData = usePocketStore((s) => s.clearAllData);
 
@@ -152,6 +154,59 @@ export function SettingsModal() {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Optional Voice & Receipt Vision API Keys */}
+          <div className="rounded-2xl bg-[#18181b]/80 border border-white/10 p-4 space-y-3">
+            <div>
+              <span className="text-xs font-bold text-white block">
+                Optional Voice &amp; Receipt Vision API Keys
+              </span>
+              <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
+                Voice &amp; Receipt scanning already work free with zero keys (Web Speech + offline OCR). Add keys below for higher accuracy — stored <strong className="text-white">strictly in memory</strong> and never saved.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label htmlFor="groq-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Groq API Key (Whisper Voice — fast &amp; free tier)
+                </label>
+                <input
+                  id="groq-key"
+                  type="password"
+                  value={apiKeys.groqApiKey}
+                  onChange={(e) => setApiKeys({ groqApiKey: e.target.value })}
+                  placeholder="gsk_..."
+                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="gemini-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Google Gemini API Key (Receipt &amp; UPI Vision — free tier)
+                </label>
+                <input
+                  id="gemini-key"
+                  type="password"
+                  value={apiKeys.geminiApiKey}
+                  onChange={(e) => setApiKeys({ geminiApiKey: e.target.value })}
+                  placeholder="AIza..."
+                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="openai-key" className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  OpenAI API Key (Fallback for Whisper + Vision)
+                </label>
+                <input
+                  id="openai-key"
+                  type="password"
+                  value={apiKeys.openaiApiKey}
+                  onChange={(e) => setApiKeys({ openaiApiKey: e.target.value })}
+                  placeholder="sk-..."
+                  className="w-full rounded-xl bg-[#050505] border border-white/15 px-3 py-2 text-xs font-mono text-white outline-none focus:border-white/40"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Data Controls */}

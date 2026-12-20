@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Repeat,
   Target,
@@ -10,8 +10,13 @@ import {
   Trash2,
   ArrowRight,
   Sparkles,
+  ShieldCheck,
+  Users,
+  Mic,
+  ScanLine,
+  Check,
 } from 'lucide-react';
-import type { ChatCard, ChatMessage, ExpenseCategory } from '../../types/finance';
+import type { ChatCard, ChatMessage, ExpenseCategory, ReceiptScanData } from '../../types/finance';
 import { usePocketStore } from '../../store/usePocketStore';
 import { CATEGORY_LIST, getCategoryMeta } from '../../lib/categories';
 import { CURRENCIES, formatMoney } from '../../lib/currency';
@@ -65,7 +70,164 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-function CardRenderer({ card }: { card: ChatCard }) {
+function ReceiptCardBody({
+  messageId,
+  receipt,
+}: {
+  messageId: string;
+  receipt: ReceiptScanData;
+}) {
+  const currency = usePocketStore((s) => s.currency);
+  const goals = usePocketStore((s) => s.goals);
+  const resolveReceiptScan = usePocketStore((s) => s.resolveReceiptScan);
+
+  const [merchant, setMerchant] = useState(receipt.merchant);
+  const [amount, setAmount] = useState(receipt.amount > 0 ? String(receipt.amount) : '');
+  const [category, setCategory] = useState<ExpenseCategory>(receipt.category);
+  const [recurring, setRecurring] = useState(receipt.recurring);
+
+  const engineLabel =
+    receipt.engine === 'gemini_vision'
+      ? 'Gemini Vision'
+      : receipt.engine === 'openai_vision'
+        ? 'OpenAI Vision'
+        : 'Offline OCR';
+
+  const parsedAmount = Number.parseFloat(amount) || 0;
+  const resolved = receipt.status !== 'pending';
+
+  return (
+    <div className="mt-3 rounded-xl bg-[#050505] border border-white/20 p-3.5 space-y-3">
+      <div className="flex items-start gap-3">
+        {receipt.thumbnailDataUrl && (
+          <img
+            src={receipt.thumbnailDataUrl}
+            alt="Scanned receipt preview"
+            className="w-16 h-16 rounded-lg object-cover border border-white/15 shrink-0"
+          />
+        )}
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center flex-wrap gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#050505] font-bold">
+              <ScanLine className="w-3 h-3" />
+              {engineLabel}
+            </span>
+            {resolved && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.1] border border-white/20 text-white">
+                {receipt.status === 'logged' ? 'Logged' : 'Skipped & Saved'}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] font-mono text-zinc-500">{receipt.date}</p>
+        </div>
+      </div>
+
+      {!resolved ? (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="space-y-1 text-[10px] font-mono uppercase text-zinc-400">
+              <span>Merchant</span>
+              <input
+                type="text"
+                value={merchant}
+                onChange={(e) => setMerchant(e.target.value)}
+                className="w-full rounded-lg bg-[#18181b] border border-white/15 px-2.5 py-1.5 text-xs font-sans text-white outline-none focus:border-white/40"
+              />
+            </label>
+            <label className="space-y-1 text-[10px] font-mono uppercase text-zinc-400">
+              <span>Amount ({CURRENCIES[currency].symbol})</span>
+              <input
+                type="number"
+                min={0.01}
+                step="any"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0"
+                className="w-full rounded-lg bg-[#18181b] border border-white/15 px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-white/40"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <select
+              aria-label="Receipt category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+              className="rounded-lg bg-[#18181b] border border-white/15 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
+            >
+              {CATEGORY_LIST.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={recurring}
+                onChange={(e) => setRecurring(e.target.checked)}
+                className="accent-white"
+              />
+              Recurring
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              disabled={parsedAmount <= 0}
+              onClick={(e) => {
+                DotMorph.burst(e.currentTarget, 40);
+                resolveReceiptScan(messageId, 'logged', {
+                  ...receipt,
+                  merchant: merchant.trim() || 'Scanned Receipt',
+                  amount: parsedAmount,
+                  category,
+                  recurring,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#050505] text-xs font-bold hover:opacity-90 transition disabled:opacity-30"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Log Expense
+            </button>
+
+            <button
+              type="button"
+              disabled={parsedAmount <= 0}
+              onClick={(e) => {
+                DotMorph.burst(e.currentTarget, 55);
+                resolveReceiptScan(
+                  messageId,
+                  'skipped',
+                  {
+                    ...receipt,
+                    merchant: merchant.trim() || 'Scanned Receipt',
+                    amount: parsedAmount,
+                    category,
+                    recurring,
+                  },
+                  goals[0]?.id,
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#18181b] border border-white/20 text-white text-xs font-semibold hover:border-white/45 transition disabled:opacity-30"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Skip &amp; Save
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="text-xs text-zinc-300 font-mono">
+          {receipt.merchant} · {formatMoney(receipt.amount, currency)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CardRenderer({ messageId, card }: { messageId: string; card: ChatCard }) {
   const currency = usePocketStore((s) => s.currency);
   const theme = usePocketStore((s) => s.theme);
   const expenses = usePocketStore((s) => s.expenses);
@@ -75,6 +237,8 @@ function CardRenderer({ card }: { card: ChatCard }) {
   const updateExpense = usePocketStore((s) => s.updateExpense);
   const deleteExpense = usePocketStore((s) => s.deleteExpense);
   const contributeToGoal = usePocketStore((s) => s.contributeToGoal);
+  const resolveImpulseCheck = usePocketStore((s) => s.resolveImpulseCheck);
+  const toggleSplitParticipantSettled = usePocketStore((s) => s.toggleSplitParticipantSettled);
   const setActiveView = usePocketStore((s) => s.setActiveView);
   const sendChatMessage = usePocketStore((s) => s.sendChatMessage);
   const pushToast = usePocketStore((s) => s.pushToast);
@@ -138,13 +302,57 @@ function CardRenderer({ card }: { card: ChatCard }) {
                         {item.frequency ?? 'monthly'}
                       </span>
                     )}
+                    {item.source === 'voice' && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.08] text-zinc-300 border border-white/15 inline-flex items-center gap-0.5">
+                        <Mic className="w-2.5 h-2.5" />
+                        Voice
+                      </span>
+                    )}
+                    {item.source === 'receipt' && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.08] text-zinc-300 border border-white/15 inline-flex items-center gap-0.5">
+                        <ScanLine className="w-2.5 h-2.5" />
+                        Receipt
+                      </span>
+                    )}
+                    {item.split && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white text-[#050505] font-semibold inline-flex items-center gap-0.5">
+                        <Users className="w-2.5 h-2.5" />
+                        Split ÷{item.split.splitCount}
+                      </span>
+                    )}
                   </div>
-                  <p className="text-[11px] font-mono text-zinc-500 mt-0.5">{item.date}</p>
+                  <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                    {item.date}
+                    {item.split
+                      ? ` · Total bill ${formatMoney(item.split.totalBill, currency)}`
+                      : ''}
+                  </p>
                 </div>
                 <span className="font-mono font-semibold text-sm text-white shrink-0">
                   {formatMoney(item.amount, currency)}
                 </span>
               </div>
+
+              {item.split && item.split.participants.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] font-mono text-zinc-500 mr-1">Owed:</span>
+                  {item.split.participants.map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      onClick={() => toggleSplitParticipantSettled(item.id, p.name)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border transition ${
+                        p.settled
+                          ? 'bg-white text-[#050505] border-white line-through'
+                          : 'bg-[#18181b] text-zinc-300 border-white/15 hover:border-white/40'
+                      }`}
+                    >
+                      {p.settled && <Check className="w-2.5 h-2.5" />}
+                      {p.name} ({formatMoney(item.split?.perPerson ?? 0, currency, { showDecimals: false })})
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
                 <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
@@ -514,10 +722,99 @@ function CardRenderer({ card }: { card: ChatCard }) {
     );
   }
 
+  if (card.type === 'impulse_check') {
+    const c = card.check;
+    const verdictLabel =
+      c.verdict === 'hold_off'
+        ? 'HOLD OFF'
+        : c.verdict === 'caution'
+          ? 'PAUSE & CHECK'
+          : 'SAFE TO BUY';
+    return (
+      <div className="mt-3 rounded-xl bg-[#050505] border border-white/25 p-3.5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-white uppercase tracking-wider">
+            <ShieldCheck className="w-4 h-4" />
+            Impulse Shield
+          </span>
+          <span
+            className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold border ${
+              c.verdict === 'hold_off'
+                ? 'bg-white text-[#050505] border-white'
+                : 'bg-white/[0.1] text-white border-white/25'
+            }`}
+          >
+            {verdictLabel}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="rounded-lg bg-[#18181b] border border-white/10 p-2.5">
+            <p className="text-[10px] text-zinc-500 font-mono">Item Price</p>
+            <p className="text-sm font-mono font-bold text-white">{formatMoney(c.amount, currency)}</p>
+            <p className="text-[10px] text-zinc-400 truncate">{c.itemName}</p>
+          </div>
+          <div className="rounded-lg bg-[#18181b] border border-white/10 p-2.5">
+            <p className="text-[10px] text-zinc-500 font-mono">Budget Left After</p>
+            <p className="text-sm font-mono font-bold text-white">
+              {formatMoney(c.weeklyRemainingAfter, currency)}
+            </p>
+            <p className="text-[10px] text-zinc-400">
+              {c.overBudgetBy > 0 ? `${formatMoney(c.overBudgetBy, currency)} over` : 'within budget'}
+            </p>
+          </div>
+          <div className="rounded-lg bg-[#18181b] border border-white/10 p-2.5 col-span-2 sm:col-span-1">
+            <p className="text-[10px] text-zinc-500 font-mono">Goal Impact</p>
+            <p className="text-sm font-mono font-bold text-white">
+              {c.primaryGoalName ? `+${c.delayWeeks}w delay` : 'No goal set'}
+            </p>
+            <p className="text-[10px] text-zinc-400 truncate">
+              {c.primaryGoalName ? `${c.goalPctIfSaved}% of ${c.primaryGoalName}` : 'Set a goal first'}
+            </p>
+          </div>
+        </div>
+
+        {c.status === 'pending' ? (
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                DotMorph.burst(e.currentTarget, 80);
+                resolveImpulseCheck(messageId, 'skipped', c.primaryGoalId);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-[#050505] text-xs font-bold hover:opacity-90 transition shadow-[0_0_20px_rgba(255,255,255,0.25)]"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Skip &amp; Save {formatMoney(c.amount, currency)}
+            </button>
+            <button
+              type="button"
+              onClick={() => resolveImpulseCheck(messageId, 'bought')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#18181b] border border-white/15 text-zinc-300 hover:text-white hover:border-white/35 text-xs font-semibold transition"
+            >
+              Buy Anyway
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-lg bg-white/[0.06] border border-white/15 px-3 py-2 text-xs font-mono text-white flex items-center gap-2">
+            <Check className="w-3.5 h-3.5" />
+            {c.status === 'skipped'
+              ? `Impulse Win! Saved ${formatMoney(c.amount, currency)}${c.primaryGoalName ? ` toward ${c.primaryGoalName}` : ''}.`
+              : `Logged ${c.itemName} (${formatMoney(c.amount, currency)}) to your expenses.`}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (card.type === 'receipt_scanned') {
+    return <ReceiptCardBody messageId={messageId} receipt={card.receipt} />;
+  }
+
   // help_guide
   const examples = [
-    { label: 'Log & auto-categorize', cmd: 'Chai 25, metro 40, xerox 30' },
-    { label: 'Track subscription', cmd: 'Spotify 59 monthly' },
+    { label: 'Split a bill', cmd: 'Pizza 600 split 3 ways with Rahul and Priya' },
+    { label: 'Impulse Shield', cmd: 'Should I buy a 900 hoodie?' },
     { label: 'Set savings goal', cmd: 'Save 5000 for laptop in 10 weeks' },
     { label: 'Weekly reminder', cmd: 'Remind me every Sunday at 7pm' },
   ];
@@ -572,7 +869,7 @@ export function ChatMessageCard({ message }: Props) {
           <RichText text={message.text} />
         </p>
 
-        {message.card && <CardRenderer card={message.card} />}
+        {message.card && <CardRenderer messageId={message.id} card={message.card} />}
 
         {message.aiSupplement && (
           <div className="mt-3 rounded-xl bg-white/[0.04] border border-white/15 p-3">

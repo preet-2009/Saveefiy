@@ -6,6 +6,7 @@ import type {
   ExpenseCategory,
   RecurringFrequency,
   SavingsGoal,
+  SplitParticipant,
   WeeklyCheckIn,
   WeeklyReminderConfig,
 } from '../types/finance';
@@ -32,6 +33,7 @@ import {
   formatTime12h,
   toLocalDateStr,
 } from './dateUtils';
+import { evaluateImpulsePurchase } from './impulseEngine';
 import { buildWeeklyCheckIn } from './reminders';
 
 export interface ChatContext {
@@ -43,6 +45,7 @@ export interface ChatContext {
   reminder: WeeklyReminderConfig;
   customRules: CustomCategoryRule[];
   now?: Date;
+  source?: 'chat' | 'voice';
 }
 
 export type ChatAction =
@@ -248,11 +251,111 @@ function extractExpensesFromText(text: string, ctx: ChatContext, now: Date): Exp
       recurring: segFreq !== null,
       frequency: segFreq ?? undefined,
       createdAt: now.toISOString(),
-      source: 'chat',
+      source: ctx.source ?? 'chat',
     });
   }
 
   return results;
+}
+
+function tryParseImpulseCheck(text: string): { itemName: string; amount: number } | null {
+  const trigger =
+    /\b(?:should\s+i\s+(?:buy|get|order|spend\s+on)|can\s+i\s+afford|is\s+it\s+(?:worth|ok|okay)\s+(?:to\s+)?buy(?:ing)?|thinking\s+(?:of|about)\s+buying|want\s+to\s+buy|buy\s+or\s+skip|do\s+i\s+need)\b/i;
+  if (!trigger.test(text)) return null;
+
+  const amountMatch = text.match(
+    /(?:[₹$€£]|rs\.?|inr|usd)?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|rupees?|dollars?|bucks?)?/i,
+  );
+  if (!amountMatch?.[1]) return null;
+  const amount = cleanAmount(amountMatch[1]);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) return null;
+
+  const rawItem = text
+    .replace(trigger, ' ')
+    .replace(amountMatch[0], ' ')
+    .replace(/[₹$€£?!.,:;-]+/g, ' ')
+    .replace(/\b(?:worth|it|this|that|for|on|a|an|my|the|today|now|please|rs\.?|inr)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    itemName: rawItem ? titleCase(rawItem) : 'This item',
+    amount,
+  };
+}
+
+function parseSplitParticipants(text: string): string[] {
+  const afterWith = text.match(/\b(?:with|between|among)\s+(.+)$/i);
+  if (!afterWith?.[1]) return [];
+  const rawNames = afterWith[1]
+    .replace(/\b(?:equally|evenly|split|ways?|people|persons?|friends?|today|yesterday)\b/gi, ' ')
+    .replace(/[.,;]+/g, ',')
+    .split(/,|\band\b|\b&\b/i)
+    .map((n) => n.trim())
+    .filter((n) => n.length >= 2 && !/^(me|myself|i|\d+)$/i.test(n));
+
+  return rawNames.map((n) => titleCase(n)).slice(0, 12);
+}
+
+function tryParseSplitBill(text: string, ctx: ChatContext, now: Date): Expense | null {
+  if (!/\b(?:split|divided\s+by|shared\s+with)\b/i.test(text)) return null;
+
+  const splitClauseMatch = text.match(/\b(?:split|divided\s+by|shared\s+with)\b.*$/i);
+  const beforeSplit = splitClauseMatch ? text.slice(0, splitClauseMatch.index).trim() : text;
+  const afterSplit = splitClauseMatch ? splitClauseMatch[0] : '';
+
+  const amountMatch = text.match(
+    /(?:[₹$€£]|rs\.?|inr|usd)?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|rupees?|dollars?|bucks?)?/i,
+  );
+  if (!amountMatch?.[1]) return null;
+  const totalBill = cleanAmount(amountMatch[1]);
+  if (!Number.isFinite(totalBill) || totalBill <= 0 || totalBill > 10_000_000) return null;
+
+  // Explicit split count: "split 3 ways", "split by 4", "divided by 3", "between 4"
+  const countMatch = afterSplit.match(
+    /\b(?:split(?:\s+(?:equally|evenly))?\s*(?:by|into|in)?\s*(\d{1,2})|divided\s+by\s*(\d{1,2})|between\s*(\d{1,2})\s*(?:people|friends|of\s+us)?|(\d{1,2})\s*ways?)\b/i,
+  );
+  const explicitCount = Number.parseInt(
+    countMatch?.[1] ?? countMatch?.[2] ?? countMatch?.[3] ?? countMatch?.[4] ?? '',
+    10,
+  );
+
+  const namedList = parseSplitParticipants(afterSplit);
+  let splitCount = Number.isFinite(explicitCount) && explicitCount >= 2 ? explicitCount : 0;
+  if (splitCount < 2) {
+    splitCount = namedList.length > 0 ? namedList.length + 1 : 2;
+  }
+
+  const perPerson = Math.round((totalBill / splitCount) * 100) / 100;
+  const participants: SplitParticipant[] = namedList.map((name) => ({ name, settled: false }));
+  if (participants.length === 0) {
+    for (let i = 1; i < splitCount; i += 1) {
+      participants.push({ name: `Friend ${i}`, settled: false });
+    }
+  }
+
+  const titleRaw = (beforeSplit || text)
+    .replace(amountMatch[0].trim(), ' ')
+    .trim();
+  const title = cleanupExpenseTitle(titleRaw);
+  const auto = categorizeExpense(title, ctx.customRules);
+
+  return {
+    id: nextId('split'),
+    title: title === 'Expense' && auto.matchedKeyword ? titleCase(auto.matchedKeyword) : title,
+    amount: perPerson,
+    category: auto.category,
+    date: parseDateFromPhrase(text, now),
+    recurring: false,
+    createdAt: now.toISOString(),
+    source: 'split',
+    split: {
+      totalBill,
+      splitCount,
+      perPerson,
+      participants,
+    },
+  };
 }
 
 function findMatchingGoal(query: string, goals: SavingsGoal[]): SavingsGoal | null {
@@ -405,6 +508,40 @@ export function processChatMessage(rawInput: string, ctx: ChatContext): ChatEngi
         card: { type: 'leaks_summary' },
       };
     }
+  }
+
+  // 7b. Impulse Shield ("Should I buy a ₹900 hoodie?", "Can I afford 1200 sneakers?")
+  const impulseParsed = tryParseImpulseCheck(text);
+  if (impulseParsed) {
+    const { check, summary } = evaluateImpulsePurchase({
+      itemName: impulseParsed.itemName,
+      amount: impulseParsed.amount,
+      expenses: ctx.expenses,
+      goals: ctx.goals,
+      weeklyBudget: ctx.weeklyBudget,
+      currency: ctx.currency,
+      customRules: ctx.customRules,
+      now,
+    });
+    return {
+      reply: summary,
+      actions: [],
+      card: { type: 'impulse_check', check },
+      suggestions: ['Where am I overspending?', 'Show my goals'],
+    };
+  }
+
+  // 7c. Split-Bill Mode ("pizza 600 split 3 ways with Rahul and Priya")
+  const splitExpense = tryParseSplitBill(text, ctx, now);
+  if (splitExpense && splitExpense.split) {
+    const { totalBill, splitCount, perPerson, participants } = splitExpense.split;
+    const names = participants.map((p) => p.name).join(', ');
+    return {
+      reply: `Split **${splitExpense.title}** (${formatMoney(totalBill, ctx.currency)} ÷ ${splitCount}). Logged **only your share: ${formatMoney(perPerson, ctx.currency)}** under **${getCategoryMeta(splitExpense.category).label}** · ${names} owe ${formatMoney(perPerson, ctx.currency)} each.`,
+      actions: [{ type: 'add_expenses', expenses: [splitExpense] }],
+      card: { type: 'expenses_logged', expenseIds: [splitExpense.id] },
+      suggestions: ['Show spending breakdown', 'Undo'],
+    };
   }
 
   // 8. Contribute to an existing savings goal ("saved 300 toward headphones", "add 500 to goal")

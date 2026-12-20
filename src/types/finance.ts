@@ -17,17 +17,30 @@ export type ExpenseCategory =
 
 export type RecurringFrequency = 'daily' | 'weekly' | 'monthly';
 
+export interface SplitParticipant {
+  name: string;
+  settled: boolean;
+}
+
+export interface SplitInfo {
+  totalBill: number;
+  splitCount: number;
+  perPerson: number;
+  participants: SplitParticipant[];
+}
+
 export interface Expense {
   id: string;
   title: string;
-  amount: number;
+  amount: number; // Always the user's own share
   category: ExpenseCategory;
   date: string; // YYYY-MM-DD (local date)
   recurring: boolean;
   frequency?: RecurringFrequency;
   note?: string;
   createdAt: string; // ISO string
-  source: 'chat' | 'manual' | 'csv' | 'sample';
+  source: 'chat' | 'manual' | 'csv' | 'sample' | 'receipt' | 'voice' | 'split';
+  split?: SplitInfo;
 }
 
 export interface GoalContribution {
@@ -88,6 +101,14 @@ export interface AiCoachConfig {
   apiKey: string; // Runtime memory only — NEVER persisted to localStorage
 }
 
+/** Optional cloud keys for enhanced Voice (Whisper) and Receipt Vision (Gemini/OpenAI).
+ *  Strictly kept in runtime memory — NEVER persisted to localStorage or committed. */
+export interface MultimodalApiKeys {
+  groqApiKey: string;
+  geminiApiKey: string;
+  openaiApiKey: string;
+}
+
 export interface RecurringLeak {
   key: string;
   label: string;
@@ -117,6 +138,47 @@ export interface WeeklyTrendPoint {
   recurringTotal: number;
 }
 
+export interface HeatmapDay {
+  date: string; // YYYY-MM-DD
+  spent: number;
+  saved: number;
+  expenseCount: number;
+  isNoSpend: boolean;
+  isOverDailyPace: boolean;
+  isFuture: boolean;
+  level: 0 | 1 | 2 | 3 | 4; // 0=neutral/future, 1=over pace, 2=moderate, 3=no-spend, 4=saved (+ no-spend boost)
+}
+
+export interface ImpulseCheckData {
+  id: string;
+  itemName: string;
+  amount: number;
+  category: ExpenseCategory;
+  verdict: 'hold_off' | 'caution' | 'safe';
+  weeklySpentBefore: number;
+  weeklyRemainingAfter: number;
+  overBudgetBy: number;
+  primaryGoalId?: string;
+  primaryGoalName?: string;
+  goalPctIfSaved: number;
+  delayWeeks: number;
+  status: 'pending' | 'skipped' | 'bought';
+  resolvedAt?: string;
+}
+
+export interface ReceiptScanData {
+  id: string;
+  merchant: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  category: ExpenseCategory;
+  recurring: boolean;
+  rawText: string;
+  thumbnailDataUrl?: string;
+  engine: 'tesseract_ocr' | 'gemini_vision' | 'openai_vision';
+  status: 'pending' | 'logged' | 'skipped';
+}
+
 export type ChatCard =
   | { type: 'expenses_logged'; expenseIds: string[] }
   | { type: 'goal_updated'; goalId: string; delta?: number }
@@ -125,7 +187,9 @@ export type ChatCard =
   | { type: 'category_chart'; periodLabel: string }
   | { type: 'leaks_summary' }
   | { type: 'reminder_status' }
-  | { type: 'help_guide' };
+  | { type: 'help_guide' }
+  | { type: 'impulse_check'; check: ImpulseCheckData }
+  | { type: 'receipt_scanned'; receipt: ReceiptScanData };
 
 export interface ChatMessage {
   id: string;
@@ -156,6 +220,8 @@ export interface PersistedPocketData {
   checkIns: WeeklyCheckIn[];
   customRules: CustomCategoryRule[];
   messages: ChatMessage[];
+  resistedSavings: number;
+  resistedCount: number;
   aiCoachMeta: {
     enabled: boolean;
     endpoint: string;
